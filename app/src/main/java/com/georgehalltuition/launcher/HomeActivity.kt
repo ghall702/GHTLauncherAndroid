@@ -121,10 +121,10 @@ class HomeActivity : AppCompatActivity() {
             .setTitle("Parent menu")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
-                    1 -> safeStart(Intent(Settings.ACTION_SETTINGS))
+                    0 -> { allowSettings(); safeStart(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                    1 -> { allowSettings(); safeStart(Intent(Settings.ACTION_SETTINGS)) }
                     2 -> changePin()
-                    3 -> safeStart(Intent(Settings.ACTION_HOME_SETTINGS))
+                    3 -> { allowSettings(); safeStart(Intent(Settings.ACTION_HOME_SETTINGS)) }
                 }
             }
             .show()
@@ -159,6 +159,11 @@ class HomeActivity : AppCompatActivity() {
     private fun hash(s: String): String {
         val md = MessageDigest.getInstance("SHA-256")
         return md.digest("$SALT$s".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Let a grown-up into Settings for a few minutes without the lock service bouncing them home. */
+    private fun allowSettings() {
+        prefs.edit().putLong("allow_settings_until", System.currentTimeMillis() + 3 * 60 * 1000).apply()
     }
 
     private fun safeStart(intent: Intent) {

@@ -1,0 +1,61 @@
+package com.georgehalltuition.launcher
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.view.accessibility.AccessibilityEvent
+
+/**
+ * Keeps a learner inside the approved apps on stock Fire OS, where a plain launcher
+ * cannot be made the default home and the Amazon Appstore cannot be removed.
+ *
+ * When a blocked app comes to the foreground it is immediately replaced by the GHT
+ * Learn home screen:
+ *  - the Fire launcher — so our launcher is the effective home;
+ *  - the Amazon Appstore — so it can't be browsed or used to install apps;
+ *  - Android Settings — unless a grown-up has just unlocked them from the parent menu.
+ *
+ * This is a soft lock: it can be turned off from Android's Accessibility settings, which
+ * is why Settings itself is gated. For a hard lock you need device-owner mode or a custom
+ * ROM (neither is available on stock Fire OS here).
+ */
+class LockService : AccessibilityService() {
+
+    private val blockedAlways = setOf(
+        "com.amazon.venezia",      // Amazon Appstore
+        "com.amazon.firelauncher"  // Fire home -> force our launcher instead
+    )
+    private val settingsPkgs = setOf(
+        "com.android.settings"
+    )
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+
+        val block = when {
+            pkg in blockedAlways -> true
+            pkg in settingsPkgs -> !parentAllowed()
+            else -> false
+        }
+        if (block) goHome()
+    }
+
+    override fun onInterrupt() {}
+
+    private fun parentAllowed(): Boolean {
+        val prefs = getSharedPreferences("ght_launcher", Context.MODE_PRIVATE)
+        return System.currentTimeMillis() < prefs.getLong("allow_settings_until", 0L)
+    }
+
+    private fun goHome() {
+        val i = Intent(this, HomeActivity::class.java)
+        i.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        startActivity(i)
+    }
+}

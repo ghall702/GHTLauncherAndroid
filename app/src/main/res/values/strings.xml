@@ -3,4 +3,5 @@
     <string name="header">Let\'s Learn!</string>
     <string name="hint">Tap an app to begin  ·  Grown-ups: hold the title</string>
     <string name="empty">No learning apps are installed yet.</string>
+    <string name="a11y_desc">Keeps learners on approved apps, and blocks the Amazon Appstore and settings.</string>
 </resources>
