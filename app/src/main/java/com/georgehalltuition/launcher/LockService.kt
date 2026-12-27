@@ -25,8 +25,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 class LockService : AccessibilityService() {
 
     private val blockedAlways = setOf(
-        "com.amazon.venezia",      // Amazon Appstore
-        "com.amazon.firelauncher"  // Fire home -> force our launcher instead
+        "com.amazon.venezia",            // Amazon Appstore
+        "com.amazon.firelauncher",       // Fire home -> force our launcher instead
+        "com.amazon.kindle.otter.oobe"   // Registration / "web search" funnel -> dead-ends in sign-up
     )
     private val settingsPkgs = setOf(
         "com.android.settings"

@@ -59,6 +59,12 @@ class HomeActivity : AppCompatActivity() {
     private val decorAnims = ArrayList<Animator>()
     private var animatedOnce = false
 
+    // The internet widget now lives as a tile in the grid; these point at its views
+    // whenever that tile is bound and visible.
+    private var statusCardView: View? = null
+    private var statusStateTv: TextView? = null
+    private var statusSpeedTv: TextView? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
@@ -67,10 +73,6 @@ class HomeActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.header).setOnLongClickListener {
             promptPin()
             true
-        }
-        findViewById<View>(R.id.status_card).setOnClickListener {
-            lastMbps = null
-            refreshStatus(runSpeed = true)
         }
         setupGrid()
     }
@@ -141,7 +143,12 @@ class HomeActivity : AppCompatActivity() {
         val empty = findViewById<TextView>(R.id.empty)
         empty.visibility = if (tiles.isEmpty()) View.VISIBLE else View.GONE
         grid.layoutManager = GridLayoutManager(this, gridColumns())
-        grid.adapter = TileAdapter(tiles)
+        grid.adapter = TileAdapter(tiles) { card, state, speed ->
+            statusCardView = card
+            statusStateTv = state
+            statusSpeedTv = speed
+            refreshStatus(runSpeed = false) // paint from the latest known status immediately
+        }
         if (!animatedOnce && tiles.isNotEmpty()) {
             grid.layoutAnimation = AnimationUtils.loadLayoutAnimation(this, R.anim.layout_tiles)
             grid.scheduleLayoutAnimation()
@@ -152,7 +159,12 @@ class HomeActivity : AppCompatActivity() {
     private fun gridColumns(): Int =
         if (resources.configuration.screenWidthDp >= 600) 4 else 3
 
-    data class Tile(val label: String, val icon: Drawable?, val run: () -> Unit)
+    data class Tile(
+        val label: String,
+        val icon: Drawable?,
+        val kind: Int = TILE_APP,
+        val run: () -> Unit
+    )
 
     private fun buildTiles(): List<Tile> {
         val pm = packageManager
@@ -187,6 +199,12 @@ class HomeActivity : AppCompatActivity() {
         drawableRes(R.drawable.ic_wifi)?.let {
             out.add(Tile(getString(R.string.tile_wifi), it) { openWifi() })
         }
+
+        // 4. Internet status/speed widget, as a tile. Tapping it re-checks the speed.
+        out.add(Tile("", null, TILE_STATUS) {
+            lastMbps = null
+            refreshStatus(runSpeed = true)
+        })
         return out
     }
 
@@ -309,14 +327,13 @@ class HomeActivity : AppCompatActivity() {
         if (mbps >= 100) "${mbps.toInt()} Mbps" else "%.1f Mbps".format(mbps)
 
     private fun paintStatus(color: Int, state: String, speed: String) {
-        val card = findViewById<View>(R.id.status_card)
-        val bg = GradientDrawable().apply {
-            cornerRadius = 24f * resources.displayMetrics.density
+        val card = statusCardView ?: return // status tile not currently bound
+        card.background = GradientDrawable().apply {
+            cornerRadius = 30f * resources.displayMetrics.density
             setColor(color)
         }
-        card.background = bg
-        findViewById<TextView>(R.id.status_state).text = state
-        findViewById<TextView>(R.id.status_speed).text = speed
+        statusStateTv?.text = state
+        statusSpeedTv?.text = speed
     }
 
     private fun measureMbps(): Double? = try {
@@ -424,23 +441,34 @@ class HomeActivity : AppCompatActivity() {
     // ---- Grid adapter ------------------------------------------------------
 
     private class TileAdapter(
-        val items: List<Tile>
+        val items: List<Tile>,
+        val onStatusBound: (card: View, state: TextView, speed: TextView) -> Unit
     ) : RecyclerView.Adapter<TileAdapter.VH>() {
 
         class VH(v: View) : RecyclerView.ViewHolder(v) {
-            val icon: ImageView = v.findViewById(R.id.app_icon)
-            val label: TextView = v.findViewById(R.id.app_label)
+            val icon: ImageView? = v.findViewById(R.id.app_icon)
+            val label: TextView? = v.findViewById(R.id.app_label)
         }
 
+        override fun getItemViewType(position: Int) = items[position].kind
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val v = LayoutInflater.from(parent.context).inflate(R.layout.item_app, parent, false)
-            return VH(v)
+            val layout = if (viewType == TILE_STATUS) R.layout.item_status else R.layout.item_app
+            return VH(LayoutInflater.from(parent.context).inflate(layout, parent, false))
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val t = items[position]
-            holder.icon.setImageDrawable(t.icon)
-            holder.label.text = t.label
+            if (t.kind == TILE_STATUS) {
+                val card = holder.itemView
+                val state = card.findViewById<TextView>(R.id.status_state)
+                val speed = card.findViewById<TextView>(R.id.status_speed)
+                onStatusBound(card, state, speed)
+                card.setOnClickListener { t.run() }
+                return
+            }
+            holder.icon?.setImageDrawable(t.icon)
+            holder.label?.text = t.label
             // Soft pastel card, cycled across the grid.
             val ctx = holder.itemView.context
             val color = ContextCompat.getColor(ctx, PALETTE[position % PALETTE.size])
@@ -470,6 +498,9 @@ class HomeActivity : AppCompatActivity() {
             R.color.p1, R.color.p2, R.color.p3, R.color.p4,
             R.color.p5, R.color.p6, R.color.p7, R.color.p8
         )
+
+        const val TILE_APP = 0
+        const val TILE_STATUS = 1
 
         private const val STORE_PKG = "com.georgehalltuition.apps"
         private const val BROWSER_PKG = "com.georgehalltuition.browser"
