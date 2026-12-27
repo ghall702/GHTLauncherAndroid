@@ -44,6 +44,12 @@ class HomeActivity : AppCompatActivity() {
             promptPin()
             true
         }
+        findViewById<android.widget.Button>(R.id.wifi_btn).setOnClickListener {
+            // Parents can reach Wi-Fi without the PIN; short allow-window so the lock
+            // service lets the Wi-Fi screen through but re-locks the rest soon after.
+            allowSettings(WIFI_ALLOW_MS)
+            safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
         setupGrid()
     }
 
@@ -161,9 +167,9 @@ class HomeActivity : AppCompatActivity() {
         return md.digest("$SALT$s".toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    /** Let a grown-up into Settings for a few minutes without the lock service bouncing them home. */
-    private fun allowSettings() {
-        prefs.edit().putLong("allow_settings_until", System.currentTimeMillis() + 3 * 60 * 1000).apply()
+    /** Let a grown-up into Settings for a while without the lock service bouncing them home. */
+    private fun allowSettings(ms: Long = 3 * 60 * 1000L) {
+        prefs.edit().putLong("allow_settings_until", System.currentTimeMillis() + ms).apply()
     }
 
     private fun safeStart(intent: Intent) {
@@ -213,6 +219,7 @@ class HomeActivity : AppCompatActivity() {
             "com.beemdevelopment.aegis"        // Aegis (sign-in codes)
         )
 
+        private const val WIFI_ALLOW_MS = 90_000L // Wi-Fi button: brief settings access, no PIN
         private const val KEY_PIN = "pin_hash"
         private const val SALT = "ght-launcher:"
         const val DEFAULT_PIN = "1974" // changeable in the parent menu; override before handing tablets out

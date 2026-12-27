@@ -27,7 +27,17 @@
         android:alpha="0.75"
         android:textSize="14sp"
         android:gravity="center"
-        android:paddingBottom="16dp" />
+        android:paddingBottom="12dp" />
+
+    <Button
+        android:id="@+id/wifi_btn"
+        style="@style/Widget.Material3.Button.TonalButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginBottom="12dp"
+        android:text="@string/wifi_button"
+        android:textSize="16sp" />
 
     <FrameLayout
         android:layout_width="match_parent"
