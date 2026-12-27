@@ -1,5 +1,7 @@
 package com.georgehalltuition.launcher
 
+import android.animation.Animator
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +18,9 @@ import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.AnimationUtils
+import android.view.animation.LinearInterpolator
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
@@ -51,6 +56,8 @@ class HomeActivity : AppCompatActivity() {
     private var lastMbps: Double? = null
     private var speedTick = 0
     private var speedRunning = false
+    private val decorAnims = ArrayList<Animator>()
+    private var animatedOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,12 +79,54 @@ class HomeActivity : AppCompatActivity() {
         super.onResume()
         setupGrid() // refresh when returning home (apps may have been installed/updated)
         startStatusUpdates()
+        startDecor()
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacksAndMessages(null)
+        stopDecor()
     }
+
+    // ---- Decorative animation (clouds + mascot) ----------------------------
+
+    private fun startDecor() {
+        stopDecor()
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        drift(R.id.cloud1, -dp(150f), w + dp(40f), 42_000L)
+        drift(R.id.cloud2, -dp(120f), w + dp(40f), 61_000L)
+        val mascot = findViewById<View>(R.id.mascot)
+        decorAnims.add(
+            ObjectAnimator.ofFloat(mascot, "translationY", 0f, -dp(10f)).apply {
+                duration = 1600
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+                start()
+            }
+        )
+    }
+
+    private fun drift(id: Int, from: Float, to: Float, dur: Long) {
+        val v = findViewById<View>(id)
+        v.translationX = from
+        decorAnims.add(
+            ObjectAnimator.ofFloat(v, "translationX", from, to).apply {
+                duration = dur
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.RESTART
+                interpolator = LinearInterpolator()
+                start()
+            }
+        )
+    }
+
+    private fun stopDecor() {
+        decorAnims.forEach { it.cancel() }
+        decorAnims.clear()
+    }
+
+    private fun dp(v: Float): Float = v * resources.displayMetrics.density
 
     @Deprecated("Intentionally traps Back so children stay on the home screen")
     override fun onBackPressed() {
@@ -93,6 +142,11 @@ class HomeActivity : AppCompatActivity() {
         empty.visibility = if (tiles.isEmpty()) View.VISIBLE else View.GONE
         grid.layoutManager = GridLayoutManager(this, gridColumns())
         grid.adapter = TileAdapter(tiles)
+        if (!animatedOnce && tiles.isNotEmpty()) {
+            grid.layoutAnimation = AnimationUtils.loadLayoutAnimation(this, R.anim.layout_tiles)
+            grid.scheduleLayoutAnimation()
+            animatedOnce = true
+        }
     }
 
     private fun gridColumns(): Int =
@@ -387,6 +441,13 @@ class HomeActivity : AppCompatActivity() {
             val t = items[position]
             holder.icon.setImageDrawable(t.icon)
             holder.label.text = t.label
+            // Soft pastel card, cycled across the grid.
+            val ctx = holder.itemView.context
+            val color = ContextCompat.getColor(ctx, PALETTE[position % PALETTE.size])
+            holder.itemView.background = GradientDrawable().apply {
+                cornerRadius = 30f * ctx.resources.displayMetrics.density
+                setColor(color)
+            }
             holder.itemView.setOnClickListener { t.run() }
         }
 
@@ -402,6 +463,12 @@ class HomeActivity : AppCompatActivity() {
             "com.moodle.moodlemobile" to "Moodle",
             "com.beemdevelopment.aegis" to "MFA",
             "com.azure.authenticator" to "Authenticator"
+        )
+
+        /** Soft pastel tile colours, cycled across the grid. */
+        val PALETTE = intArrayOf(
+            R.color.p1, R.color.p2, R.color.p3, R.color.p4,
+            R.color.p5, R.color.p6, R.color.p7, R.color.p8
         )
 
         private const val STORE_PKG = "com.georgehalltuition.apps"

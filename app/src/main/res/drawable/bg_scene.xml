@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="400dp"
+    android:height="800dp"
+    android:viewportWidth="400"
+    android:viewportHeight="800">
+
+    <!-- Sky -->
+    <path android:pathData="M0,0 L400,0 L400,800 L0,800 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="200" android:startY="0"
+                android:endX="200" android:endY="800">
+                <item android:offset="0.0" android:color="#73CCF7" />
+                <item android:offset="0.55" android:color="#C8ECFF" />
+                <item android:offset="1.0" android:color="#E7F7EC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sun glow + sun, top-left -->
+    <path android:fillColor="#4DFFE9A8"
+        android:pathData="M74,120 m-74,0 a74,74 0 1,0 148,0 a74,74 0 1,0 -148,0" />
+    <path android:fillColor="#FFE07A"
+        android:pathData="M74,120 m-46,0 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0" />
+
+    <!-- Rolling hills -->
+    <path android:fillColor="#C4EAA6"
+        android:pathData="M0,640 Q130,560 260,616 Q340,650 400,604 L400,800 L0,800 Z" />
+    <path android:fillColor="#A6DD80"
+        android:pathData="M0,712 Q120,654 240,700 Q330,734 400,690 L400,800 L0,800 Z" />
+</vector>
