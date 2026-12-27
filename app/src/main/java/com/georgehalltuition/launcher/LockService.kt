@@ -3,6 +3,8 @@ package com.georgehalltuition.launcher
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
@@ -31,6 +33,7 @@ class LockService : AccessibilityService() {
     )
 
     private var lastBounce = 0L
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -76,8 +79,16 @@ class LockService : AccessibilityService() {
 
     private fun goHome() {
         val now = System.currentTimeMillis()
-        if (now - lastBounce < 400) return // debounce bursts of window events
+        if (now - lastBounce < 150) return // debounce bursts of window events
         lastBounce = now
+        // The Fire launcher is itself a home app, so a single start can lose the race
+        // to it. Re-assert our home a couple of times so we reliably end up on top.
+        bringHome()
+        handler.postDelayed({ bringHome() }, 250)
+        handler.postDelayed({ bringHome() }, 600)
+    }
+
+    private fun bringHome() {
         val i = Intent(this, HomeActivity::class.java)
         i.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
