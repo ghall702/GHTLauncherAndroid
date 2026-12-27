@@ -5,4 +5,13 @@
     <string name="empty">No learning apps are installed yet.</string>
     <string name="a11y_desc">Keeps learners on approved apps, and blocks the Amazon Appstore and settings.</string>
     <string name="wifi_button">📶  Connect to Wi-Fi</string>
+    <string name="tile_wifi">Wi-Fi</string>
+    <string name="tile_twinkl">Twinkl</string>
+    <string name="status_title">INTERNET</string>
+    <string name="status_tap">Tap to check</string>
+    <string name="status_checking">Checking…</string>
+    <string name="status_online">Online</string>
+    <string name="status_good">Good</string>
+    <string name="status_slow">Slow</string>
+    <string name="status_offline">Offline</string>
 </resources>

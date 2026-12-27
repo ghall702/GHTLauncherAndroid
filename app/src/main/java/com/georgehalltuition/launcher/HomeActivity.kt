@@ -4,7 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.LayoutInflater
@@ -16,16 +22,22 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 
 /**
  * GHT Learn — a locked-down home screen for George Hall Tuition learning tablets.
  *
- * Shows only the approved apps (see [ALLOW_LIST]) as big, friendly tiles. The Amazon
- * Appstore, Silk and Settings are never shown here. A grown-up reaches Wi-Fi and the
- * full settings through a PIN-gated menu, opened by long-pressing the title.
+ * Shows friendly tiles for the approved apps (see [CURATED]) plus anything the GHT
+ * Apps store installs, a Twinkl shortcut, and a no-PIN Wi-Fi tile. A 2x2 widget shows
+ * the internet status and speed (green / amber / red). The Amazon Appstore, Silk and
+ * Settings are never shown here; a grown-up reaches full settings through a PIN-gated
+ * menu, opened by long-pressing the title.
  *
  * Note: a plain home-screen launcher cannot, on stock Fire OS, stop another app from
  * being opened by other means (it is not the device owner). It hides and de-clutters;
@@ -34,6 +46,11 @@ import java.security.MessageDigest
 class HomeActivity : AppCompatActivity() {
 
     private lateinit var prefs: android.content.SharedPreferences
+    private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var lastMbps: Double? = null
+    private var speedTick = 0
+    private var speedRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,11 +61,9 @@ class HomeActivity : AppCompatActivity() {
             promptPin()
             true
         }
-        findViewById<android.widget.Button>(R.id.wifi_btn).setOnClickListener {
-            // Parents can reach Wi-Fi without the PIN; short allow-window so the lock
-            // service lets the Wi-Fi screen through but re-locks the rest soon after.
-            allowSettings(WIFI_ALLOW_MS)
-            safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+        findViewById<View>(R.id.status_card).setOnClickListener {
+            lastMbps = null
+            refreshStatus(runSpeed = true)
         }
         setupGrid()
     }
@@ -56,6 +71,12 @@ class HomeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         setupGrid() // refresh when returning home (apps may have been installed/updated)
+        startStatusUpdates()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacksAndMessages(null)
     }
 
     @Deprecated("Intentionally traps Back so children stay on the home screen")
@@ -63,33 +84,83 @@ class HomeActivity : AppCompatActivity() {
         // no-op: this is the home screen
     }
 
+    // ---- Tiles -------------------------------------------------------------
+
     private fun setupGrid() {
-        val apps = loadApps()
+        val tiles = buildTiles()
         val grid = findViewById<RecyclerView>(R.id.grid)
         val empty = findViewById<TextView>(R.id.empty)
-        empty.visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
+        empty.visibility = if (tiles.isEmpty()) View.VISIBLE else View.GONE
         grid.layoutManager = GridLayoutManager(this, gridColumns())
-        grid.adapter = AppAdapter(apps) { launchApp(it) }
+        grid.adapter = TileAdapter(tiles)
     }
 
     private fun gridColumns(): Int =
         if (resources.configuration.screenWidthDp >= 600) 4 else 3
 
-    data class AppEntry(val pkg: String, val label: String, val icon: Drawable)
+    data class Tile(val label: String, val icon: Drawable?, val run: () -> Unit)
 
-    private fun loadApps(): List<AppEntry> {
+    private fun buildTiles(): List<Tile> {
         val pm = packageManager
-        val out = ArrayList<AppEntry>()
-        for (pkg in ALLOW_LIST) {
-            pm.getLaunchIntentForPackage(pkg) ?: continue // skip if not installed / no launcher
+        val out = ArrayList<Tile>()
+        val seen = HashSet<String>()
+
+        // 1. Curated apps with friendly titles, in a fixed order.
+        for ((pkg, title) in CURATED) {
+            if (pm.getLaunchIntentForPackage(pkg) == null) continue
+            val icon = appIcon(pkg) ?: continue
+            out.add(Tile(title, icon) { launchApp(pkg) })
+            seen.add(pkg)
+        }
+
+        // 2. Anything else the GHT Apps store installed shows up automatically,
+        //    using the app's own name and icon.
+        for (pkg in storeInstalledPackages()) {
+            if (pkg in seen) continue
+            if (pm.getLaunchIntentForPackage(pkg) == null) continue
             try {
                 val ai = pm.getApplicationInfo(pkg, 0)
-                out.add(AppEntry(pkg, pm.getApplicationLabel(ai).toString(), pm.getApplicationIcon(ai)))
+                out.add(Tile(pm.getApplicationLabel(ai).toString(), pm.getApplicationIcon(ai)) { launchApp(pkg) })
+                seen.add(pkg)
             } catch (_: PackageManager.NameNotFoundException) {
             }
         }
+
+        // 3. Shortcuts that are not installed apps.
+        drawableRes(R.drawable.ic_twinkl)?.let {
+            out.add(Tile(getString(R.string.tile_twinkl), it) { openUrl(TWINKL_URL) })
+        }
+        drawableRes(R.drawable.ic_wifi)?.let {
+            out.add(Tile(getString(R.string.tile_wifi), it) { openWifi() })
+        }
         return out
     }
+
+    /** Packages whose installer is the GHT Apps store. */
+    private fun storeInstalledPackages(): List<String> {
+        val pm = packageManager
+        val res = ArrayList<String>()
+        try {
+            for (pi in pm.getInstalledPackages(0)) {
+                val pkg = pi.packageName ?: continue
+                try {
+                    @Suppress("DEPRECATION")
+                    if (pm.getInstallerPackageName(pkg) == STORE_PKG) res.add(pkg)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return res
+    }
+
+    private fun appIcon(pkg: String): Drawable? = try {
+        packageManager.getApplicationIcon(pkg)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun drawableRes(res: Int): Drawable? = ContextCompat.getDrawable(this, res)
 
     private fun launchApp(pkg: String) {
         val intent = packageManager.getLaunchIntentForPackage(pkg)
@@ -99,6 +170,120 @@ class HomeActivity : AppCompatActivity() {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    private fun openUrl(url: String) {
+        val uri = Uri.parse(url)
+        // Prefer the GHT Learning Browser (whitelisted sites); fall back to any handler.
+        val inBrowser = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(BROWSER_PKG)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(inBrowser); return
+        } catch (_: Exception) {
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            toast("Couldn't open the link")
+        }
+    }
+
+    private fun openWifi() {
+        // Parents can reach Wi-Fi without the PIN; short allow-window so the lock
+        // service lets the Wi-Fi screen through but re-locks the rest soon after.
+        allowSettings(WIFI_ALLOW_MS)
+        safeStart(Intent(Settings.ACTION_WIFI_SETTINGS))
+    }
+
+    // ---- Internet status widget -------------------------------------------
+
+    private fun startStatusUpdates() {
+        refreshStatus(runSpeed = true)
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                speedTick++
+                refreshStatus(runSpeed = speedTick % 4 == 0) // speed test ~ every 60s
+                handler.postDelayed(this, STATUS_INTERVAL_MS)
+            }
+        }, STATUS_INTERVAL_MS)
+    }
+
+    private fun refreshStatus(runSpeed: Boolean) {
+        if (!isOnline()) {
+            lastMbps = null
+            paintStatus(COLOR_RED, getString(R.string.status_offline), "—")
+            return
+        }
+        paintSpeed()
+        if (runSpeed && !speedRunning) {
+            speedRunning = true
+            io.execute {
+                val mbps = measureMbps()
+                runOnUiThread {
+                    speedRunning = false
+                    if (isOnline()) {
+                        lastMbps = mbps
+                        paintSpeed()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    /** Paint the card from the latest known speed while online. */
+    private fun paintSpeed() {
+        val mbps = lastMbps
+        when {
+            mbps == null -> paintStatus(COLOR_GREEN, getString(R.string.status_online), getString(R.string.status_checking))
+            mbps >= FAST_MBPS -> paintStatus(COLOR_GREEN, getString(R.string.status_good), fmt(mbps))
+            mbps >= OK_MBPS -> paintStatus(COLOR_AMBER, getString(R.string.status_slow), fmt(mbps))
+            else -> paintStatus(COLOR_RED, getString(R.string.status_slow), fmt(mbps))
+        }
+    }
+
+    private fun fmt(mbps: Double): String =
+        if (mbps >= 100) "${mbps.toInt()} Mbps" else "%.1f Mbps".format(mbps)
+
+    private fun paintStatus(color: Int, state: String, speed: String) {
+        val card = findViewById<View>(R.id.status_card)
+        val bg = GradientDrawable().apply {
+            cornerRadius = 24f * resources.displayMetrics.density
+            setColor(color)
+        }
+        card.background = bg
+        findViewById<TextView>(R.id.status_state).text = state
+        findViewById<TextView>(R.id.status_speed).text = speed
+    }
+
+    private fun measureMbps(): Double? = try {
+        val conn = URL("$SPEED_URL$SPEED_BYTES").openConnection() as HttpURLConnection
+        conn.connectTimeout = 4000
+        conn.readTimeout = 8000
+        conn.useCaches = false
+        conn.inputStream.use { s ->
+            val t0 = System.nanoTime()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                total += n
+            }
+            val secs = (System.nanoTime() - t0) / 1e9
+            if (secs <= 0 || total <= 0) null else (total * 8.0 / 1e6) / secs
+        }
+    } catch (_: Exception) {
+        null
     }
 
     // ---- Parent gate -------------------------------------------------------
@@ -184,10 +369,9 @@ class HomeActivity : AppCompatActivity() {
 
     // ---- Grid adapter ------------------------------------------------------
 
-    private class AppAdapter(
-        val items: List<AppEntry>,
-        val onClick: (String) -> Unit
-    ) : RecyclerView.Adapter<AppAdapter.VH>() {
+    private class TileAdapter(
+        val items: List<Tile>
+    ) : RecyclerView.Adapter<TileAdapter.VH>() {
 
         class VH(v: View) : RecyclerView.ViewHolder(v) {
             val icon: ImageView = v.findViewById(R.id.app_icon)
@@ -200,26 +384,42 @@ class HomeActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
-            val a = items[position]
-            holder.icon.setImageDrawable(a.icon)
-            holder.label.text = a.label
-            holder.itemView.setOnClickListener { onClick(a.pkg) }
+            val t = items[position]
+            holder.icon.setImageDrawable(t.icon)
+            holder.label.text = t.label
+            holder.itemView.setOnClickListener { t.run() }
         }
 
         override fun getItemCount() = items.size
     }
 
     companion object {
-        /** The only apps a learner sees. Add package IDs here to approve more apps. */
-        val ALLOW_LIST = listOf(
-            "com.georgehalltuition.library",   // George Hall Library
-            "com.georgehalltuition.browser",   // GHT Learning Browser (shown once a 32-bit build is installed)
-            "com.georgehalltuition.apps",      // GHT Apps store
-            "com.moodle.moodlemobile",         // Moodle
-            "com.beemdevelopment.aegis"        // Aegis (sign-in codes)
+        /** Curated apps and the friendly name each shows, in display order. */
+        val CURATED = listOf(
+            "com.georgehalltuition.library" to "Library",
+            "com.georgehalltuition.browser" to "Internet",
+            "com.georgehalltuition.apps" to "App Store",
+            "com.moodle.moodlemobile" to "Moodle",
+            "com.beemdevelopment.aegis" to "MFA",
+            "com.azure.authenticator" to "Authenticator"
         )
 
-        private const val WIFI_ALLOW_MS = 90_000L // Wi-Fi button: brief settings access, no PIN
+        private const val STORE_PKG = "com.georgehalltuition.apps"
+        private const val BROWSER_PKG = "com.georgehalltuition.browser"
+        private const val TWINKL_URL = "https://www.twinkl.co.uk/learn"
+
+        private const val WIFI_ALLOW_MS = 90_000L // Wi-Fi tile: brief settings access, no PIN
+
+        // Internet widget
+        private const val STATUS_INTERVAL_MS = 15_000L
+        private const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes="
+        private const val SPEED_BYTES = 2_500_000
+        private const val FAST_MBPS = 10.0
+        private const val OK_MBPS = 2.0
+        private const val COLOR_GREEN = 0xFF2E9E5B.toInt()
+        private const val COLOR_AMBER = 0xFFEB8C00.toInt()
+        private const val COLOR_RED = 0xFFD64545.toInt()
+
         private const val KEY_PIN = "pin_hash"
         private const val SALT = "ght-launcher:"
         const val DEFAULT_PIN = "1974" // changeable in the parent menu; override before handing tablets out
