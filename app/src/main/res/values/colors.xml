@@ -1,0 +1,8 @@
+<resources>
+    <color name="sky">#4FC3F7</color>
+    <color name="grass">#7ED957</color>
+    <color name="sunshine">#FFD54F</color>
+    <color name="ink">#102A43</color>
+    <color name="tile">#FFFFFF</color>
+    <color name="ic_bg">#4FC3F7</color>
+</resources>

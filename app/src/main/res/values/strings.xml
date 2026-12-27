@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">GHT Learn</string>
+    <string name="header">Let\'s Learn!</string>
+    <string name="hint">Tap an app to begin  ·  Grown-ups: hold the title</string>
+    <string name="empty">No learning apps are installed yet.</string>
+</resources>
