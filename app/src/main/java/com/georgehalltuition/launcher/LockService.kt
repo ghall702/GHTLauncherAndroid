@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 
 /**
  * Keeps a learner inside the approved apps on stock Fire OS, where a plain launcher
@@ -29,9 +30,17 @@ class LockService : AccessibilityService() {
         "com.android.settings"
     )
 
+    private var lastBounce = 0L
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
+        if (event == null) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+            }
+            else -> return
+        }
+        val pkg = topAppPackage() ?: event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
         val block = when {
@@ -44,16 +53,35 @@ class LockService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** The package of the active application window (ignores status bar, IME, dialogs). */
+    private fun topAppPackage(): String? {
+        val wins = windows ?: return null
+        var pkg: String? = null
+        for (w in wins) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (w.isActive || w.isFocused) {
+                val root = w.root ?: continue
+                pkg = root.packageName?.toString()
+                root.recycle()
+                if (pkg != null) break
+            }
+        }
+        return pkg
+    }
+
     private fun parentAllowed(): Boolean {
         val prefs = getSharedPreferences("ght_launcher", Context.MODE_PRIVATE)
         return System.currentTimeMillis() < prefs.getLong("allow_settings_until", 0L)
     }
 
     private fun goHome() {
+        val now = System.currentTimeMillis()
+        if (now - lastBounce < 400) return // debounce bursts of window events
+        lastBounce = now
         val i = Intent(this, HomeActivity::class.java)
         i.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         )
         startActivity(i)
