@@ -84,17 +84,14 @@ class LockService : AccessibilityService() {
         // The Fire launcher is itself a home app, so a single start can lose the race
         // to it. Re-assert our home a couple of times so we reliably end up on top.
         bringHome()
-        handler.postDelayed({ bringHome() }, 250)
-        handler.postDelayed({ bringHome() }, 600)
+        handler.postDelayed({ bringHome() }, 400)
     }
 
     private fun bringHome() {
         val i = Intent(this, HomeActivity::class.java)
-        i.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
-        )
+        // CLEAR_TASK forces our task fully to the front, which beats the registered
+        // default home (Fire launcher) sitting in the special home task.
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         startActivity(i)
     }
 }
